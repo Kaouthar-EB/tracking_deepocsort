@@ -55,14 +55,14 @@ class Visualizer:
         for trk in tracks:
             gid = global_id_mgr.get_global_id(cam_id, trk["track_id"])
             if gid is None:
-                # Track too young for global assignment — show as pending
+                # Track has no global ID yet
                 color = (120, 120, 120)
-                label = f"? (local {trk['track_id']})"
+                label = f"L:{trk['track_id']}  G:?"
             else:
                 color = self._color(gid)
-                label = f"ID:{gid}"
+                label = f"L:{trk['track_id']}  G:{gid}"
                 if self.show_confidence:
-                    label += f" {trk['confidence']:.2f}"
+                    label += f"  {trk['confidence']:.2f}"
 
             x1, y1, x2, y2 = [int(v) for v in trk["bbox"]]
 

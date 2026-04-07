@@ -18,12 +18,26 @@ detector:
   device: "cpu"              # "cpu" | "cuda" | "mps"
   img_size: 640              # Input resolution
 
-# ── Single-camera Tracker (ByteTrack) ───────────────────────
+# ── Single-camera Tracker (DeepOCSORT) ─────────────────────
 tracker:
-  track_thresh: 0.5          # Confidence to start a new track
-  track_buffer: 30           # Frames to keep a lost track alive
-  match_thresh: 0.8          # IoU threshold for association
-  frame_rate: 25             # Expected FPS (used for Kalman)
+  # DeepOCSORT: Tuned for stable local tracking
+  track_high_thresh: 0.50   # High confidence threshold
+  track_low_thresh: 0.25    # Low confidence for second-stage association
+  new_track_thresh: 0.55    # Min confidence to spawn new track
+  track_buffer: 120          # Frames to keep lost track alive (more for long occlusion)
+  min_track_age: 3          # Min hits before confirming track
+  match_thresh: 0.50        # IoU threshold (more permissive to avoid ID switches)
+  appearance_thresh: 0.50  # Max cosine distance for appearance match
+  appearance_weight: 0.30 # Lower weight for appearance (prioritize IoU for stability)
+  process_noise_scale: 2.0 # Higher = more flexibility in motion
+  measurement_noise_scale: 0.5 # Lower = trust measurements more
+  velocity_damping: 0.85   # Damping for static objects (prevent drift)
+  use_oru: true           # Observation-Centric Re-Update for occlusion recovery
+  # Long occlusion handling
+  long_occlusion_thresh: 60  # Frames after which to use more aggressive recovery
+  recovery_iou_thresh: 0.20  # Very permissive IoU for re-detection after long occlusion
+  recovery_appearance_weight: 0.60  # Higher appearance weight for recovery
+  keep_lost_tracks: 300      # Keep lost tracks for up to 300 frames (~10 sec at 30fps) for occlusion recovery
 
 # ── Re-Identification ────────────────────────────────────────
 reid:
@@ -36,28 +50,36 @@ reid:
 
 # ── Cross-Camera Matching ────────────────────────────────────
 matching:
-  # Cosine similarity threshold to accept a cross-camera match
-  similarity_threshold: 0.80
+  # Cosine similarity threshold to accept a cross-camera match (Lower = more permissive)
+  similarity_threshold: 0.55
 
   # Temporal gating: ignore matches where time gap is impossible
   # e.g., if cam0 sees person at t=10s, cam1 must see them within this window
   max_time_gap: 30.0         # seconds
 
-  # Sliding window: only compare embeddings from the last N seconds
-  embedding_window: 5.0      # seconds
+  # Sliding window: only compare embeddings from the last N seconds (Higher = more history)
+  embedding_window: 8.0      # seconds
 
   # Minimum frames a local track must exist before cross-cam matching
-  min_track_age: 5
+  min_track_age: 3
 
   # How long to keep a global identity after last seen (seconds)
-  global_id_ttl: 60.0
+  global_id_ttl: 300.0       # Increased to 5 minutes for long occlusion support
 
-  # EMA smoothing factor for embedding history
-  # new_embed = alpha * new + (1 - alpha) * old
-  ema_alpha: 0.9
+  # EMA smoothing factor for embedding history (Higher = more stable)
+  ema_alpha: 0.92
 
   # How many historical embeddings to store per global ID
-  max_embeddings_per_id: 30
+  max_embeddings_per_id: 100
+  
+  # Long occlusion handling
+  recovery_threshold: 0.40   # Lower threshold for matching after long gap
+  recovery_max_time_gap: 90.0  # Allow longer time gaps for recovery
+  
+  # Very long occlusion (2+ minutes)
+  strong_recovery_threshold: 0.30  # Even lower for very long gaps
+  strong_recovery_max_gap: 180.0    # Up to 3 minutes
+  min_gallery_for_recovery: 2       # Need at least 2 embeddings to use strong recovery
 
 # ── Visualization ────────────────────────────────────────────
 visualization:

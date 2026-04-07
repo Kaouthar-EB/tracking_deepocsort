@@ -140,3 +140,9 @@ Thumbs.db
 # *.pt
 # *.pth
 # yolov8n.pt
+
+# Local data / generated media
+inputs/*.avi
+inputs/*.mp4
+inputs/*.mov
+outputs/

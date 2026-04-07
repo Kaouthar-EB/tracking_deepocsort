@@ -19,7 +19,7 @@ import numpy as np
 import yaml
 
 from detectors.yolo_detector import YOLODetector
-from trackers.byte_tracker import ByteTrackerWrapper
+from trackers.deep_ocsort import DeepOCSORTWrapper
 from reid.osnet_reid import OSNetReID
 from matching.global_id_manager import GlobalIDManager
 from utils.visualizer import Visualizer
@@ -81,7 +81,7 @@ class CameraProcessor:
         self.cfg = cfg
         self.detector = detector
         self.reid = reid
-        self.tracker = ByteTrackerWrapper(cfg["tracker"])
+        self.tracker = DeepOCSORTWrapper(cfg["tracker"])
 
     def process_frame(self, frame: np.ndarray) -> list:
         """
@@ -89,29 +89,52 @@ class CameraProcessor:
         Returns list of dicts: {track_id, bbox, embedding, cam_id}
         """
         detections = self.detector.detect(frame)
-        tracks = self.tracker.update(detections, frame)
+        
+        det_embeddings = []
+        for det in detections:
+            bbox = np.array(det["bbox"]).flatten()
+            x1, y1, x2, y2 = int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
+            w, h = x2 - x1, y2 - y1
+            if w > 20 and h > 20:
+                crop = frame[y1:y2, x1:x2]
+                if crop.size > 0:
+                    emb = self.reid.extract(crop)
+                else:
+                    emb = None
+            else:
+                emb = None
+            det_embeddings.append(emb)
+        
+        tracks = self.tracker.update(detections, embeddings=det_embeddings)
 
         results = []
         for trk in tracks:
             bbox = np.array(trk["bbox"]).flatten()
-            x1, y1, x2, y2 = bbox[0].item(), bbox[1].item(), bbox[2].item(), bbox[3].item()
-            x1, y1 = max(0, int(x1)), max(0, int(y1))
-            x2, y2 = min(frame.shape[1], int(x2)), min(frame.shape[0], int(y2))
-            if x2 - x1 < 10 or y2 - y1 < 10:
+            x1, y1, x2, y2 = int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3])
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(frame.shape[1], x2), min(frame.shape[0], y2)
+            w, h = x2 - x1, y2 - y1
+            if w < 10 or h < 10:
                 continue
 
-            crop = frame[y1:y2, x1:x2]
-            embedding = self.reid.extract(crop)
+            embedding = trk.get("embedding")
+            if embedding is None and w > 20 and h > 20:
+                crop = frame[y1:y2, x1:x2]
+                if crop.size > 0:
+                    embedding = self.reid.extract(crop)
 
-            results.append(
-                {
-                    "cam_id": self.cam_id,
-                    "track_id": trk["track_id"],
-                    "bbox": (x1, y1, x2, y2),
-                    "embedding": embedding,
-                    "confidence": trk.get("confidence", 1.0),
-                }
-            )
+            if embedding is not None:
+                results.append(
+                    {
+                        "cam_id": self.cam_id,
+                        "track_id": trk["track_id"],
+                        "bbox": (x1, y1, x2, y2),
+                        "embedding": embedding,
+                        "confidence": trk.get("confidence", 1.0),
+                    }
+                )
         return results
 
 
@@ -153,6 +176,8 @@ def run(args, cfg):
 
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
 
+    combined = np.zeros((combined_h, combined_w, 3), dtype=np.uint8)
+
     frame_idx = 0
     t_start = time.time()
 
@@ -185,13 +210,15 @@ def run(args, cfg):
             vis0 = visualizer.draw(frame0.copy(), tracks0, global_id_mgr, cam_id=0)
             vis1 = visualizer.draw(frame1.copy(), tracks1, global_id_mgr, cam_id=1)
 
-            combined = np.zeros((combined_h, combined_w, 3), dtype=np.uint8)
+            combined.fill(0)
             combined[:h0, :w0] = vis0
             combined[:h1, w0:w0 + w1] = vis1
             preview = resize_to_fit(combined, display_max_width, display_max_height)
             cv2.imshow(window_name, preview)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
+            
+            del vis0, vis1
 
             frame_idx += 1
 
